@@ -47,3 +47,16 @@ test -d "$HOME/.oh-my-zsh"
 test "$(cat "$HOME/.zshrc")" = "user config"
 
 printf '%s\n' '卸载边界测试通过'
+
+# A replacement symlink must never receive an old backup.
+recordZshrcState
+printf '%s\n' 'private file' > "$test_root/other"
+ln -sfn "$test_root/other" "$HOME/.zshrc"
+if uninstallOhMyZsh >/dev/null 2>&1; then
+  echo "expected a refusal to restore through a symlink" >&2
+  exit 1
+fi
+test "$(cat "$test_root/other")" = "private file"
+test -L "$HOME/.zshrc"
+test -f "$INITSYSTEM_STATE_DIR/zshrc.before-initsystem"
+echo "Symlink protection passed"

@@ -2,6 +2,12 @@
 
 All notable changes to initsystem are documented here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - 2026-12-31
+
+### Fixed
+
+- The installer and uninstaller stop before backing up or restoring a symlinked .zshrc. The original backup remains available.
+
 ## [Unreleased] - 2026-08-30
 
 ### Added

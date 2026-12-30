@@ -69,7 +69,15 @@ runPrivileged() {
   fi
 }
 
+checkZshrcPaths() {
+  if [ -L "$HOME/.zshrc" ] || [ -L "$ZSHRC_BACKUP" ] || [ -L "$ZSHRC_CREATED_MARKER" ]; then
+    echo "${red}检测到 .zshrc 或备份是符号链接，已停止 | Refusing to change a symlink${end}" >&2
+    return 1
+  fi
+}
+
 recordZshrcState() {
+  checkZshrcPaths || return 1
   mkdir -p "$STATE_DIR"
   if [ -f "$ZSHRC_BACKUP" ] || [ -f "$ZSHRC_CREATED_MARKER" ]; then
     return
@@ -328,7 +336,7 @@ Oh_my_zsh_install(){
     echo "${yellow}正在安装 Oh My Zsh...${end}"
     echo "${yellow}Installing Oh My Zsh...${end}"
     installZsh
-    recordZshrcState
+    recordZshrcState || return 1
 
     local installer
     installer=$(mktemp)
@@ -372,7 +380,7 @@ Install_zsh_plugins(){
   # 更新 .zshrc 配置文件
   if [ -f "$HOME/.zshrc" ]; then
     if ! grep -q "zsh-autosuggestions" "$HOME/.zshrc"; then
-      recordZshrcState
+      recordZshrcState || return 1
       sed -i 's/plugins=(git)/plugins=(git zsh-autosuggestions zsh-syntax-highlighting)/g' "$HOME/.zshrc"
       echo "${green}✓ 已更新 .zshrc 配置 | .zshrc config updated${end}"
     fi
@@ -393,6 +401,8 @@ uninstallOhMyZsh() {
     return 1
   fi
 
+  # Check before removing the installation or changing any state files.
+  checkZshrcPaths || return 1
   if [ -f "$OH_MY_ZSH_MARKER" ] && [ -d "$HOME/.oh-my-zsh" ]; then
     rm -rf -- "$HOME/.oh-my-zsh"
     echo "${green}✓ 已删除 .oh-my-zsh 目录${end}"

@@ -7,6 +7,8 @@
 
 面向常见 Linux 发行版的初始化脚本，用于安装 Zsh、Oh My Zsh 和一组常用 Zsh 插件。脚本自动检测可用的包管理器与可达镜像源，并把由它管理的内容记录在状态目录中，卸载时只删除脚本自己创建的部分。
 
+如果 `~/.zshrc`、原始备份或创建标记是符号链接，脚本会在写入配置或卸载前停止，保留现有备份。请先核对配置文件的管理方式。
+
 ## 功能特性
 
 - 安装 Zsh、Oh My Zsh 以及五个插件：`zsh-autosuggestions`、`zsh-completions`、`zsh-syntax-highlighting`、`zsh-history-substring-search`、`zsh-you-should-use`。

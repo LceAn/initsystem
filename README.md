@@ -7,6 +7,8 @@ English · [简体中文](README.zh-CN.md)
 
 Linux initialization script that installs Zsh, Oh My Zsh and a small set of Zsh plugins across common package managers. It detects the available package manager and a reachable mirror, then records what it manages under a state directory so that uninstall removes only what this script created.
 
+If `~/.zshrc`, its managed backup or the creation marker is a symbolic link, the script stops before writing the configuration or removing the managed installation. Check your dotfile manager before retrying.
+
 ## Features
 
 - Installs Zsh, Oh My Zsh and five plugins: `zsh-autosuggestions`, `zsh-completions`, `zsh-syntax-highlighting`, `zsh-history-substring-search` and `zsh-you-should-use`.
