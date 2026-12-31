@@ -8,6 +8,10 @@ All notable changes to initsystem are documented here. Format based on [Keep a C
 
 - The installer and uninstaller stop before backing up or restoring a symlinked .zshrc. The original backup remains available.
 
+### 新增
+
+- 支持外部安装只读状态、登记预览、私有快照和无损取消登记。新安装在卸载前核对配置变化，保留后续手工编辑。
+
 ## [Unreleased] - 2026-08-30
 
 ### Added

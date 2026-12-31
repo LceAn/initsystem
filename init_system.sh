@@ -36,6 +36,9 @@ STATE_DIR=${INITSYSTEM_STATE_DIR:-"${XDG_STATE_HOME:-$HOME/.local/state}/initsys
 ZSHRC_BACKUP="$STATE_DIR/zshrc.before-initsystem"
 ZSHRC_CREATED_MARKER="$STATE_DIR/zshrc-created"
 OH_MY_ZSH_MARKER="$STATE_DIR/oh-my-zsh-installed"
+ADOPTED_CONFIG="$STATE_DIR/adopted.zshrc"
+INSTALLED_CONFIG="$STATE_DIR/installed.zshrc"
+INSTALLED_MISSING="$STATE_DIR/installed-without-zshrc"
 
 # 定义颜色 | Define colors
 yellow=""
@@ -70,21 +73,112 @@ runPrivileged() {
 }
 
 checkZshrcPaths() {
-  if [ -L "$HOME/.zshrc" ] || [ -L "$ZSHRC_BACKUP" ] || [ -L "$ZSHRC_CREATED_MARKER" ]; then
-    echo "${red}检测到 .zshrc 或备份是符号链接，已停止 | Refusing to change a symlink${end}" >&2
+  local path
+  [[ -n "$HOME" && "$HOME" == /* && "$HOME" != / && "$STATE_DIR" == /* && "$STATE_DIR" != / ]] || return 1
+  for path in "$STATE_DIR" "$HOME/.oh-my-zsh"; do
+    if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]]; then
+      echo "需要普通目录 | Expected a regular directory" >&2
+      return 1
+    fi
+  done
+  for path in "$HOME/.zshrc" "$ZSHRC_BACKUP" "$ZSHRC_CREATED_MARKER" \
+              "$OH_MY_ZSH_MARKER" "$ADOPTED_CONFIG" "$INSTALLED_CONFIG" "$INSTALLED_MISSING"; do
+    if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
+      echo "配置或状态路径异常 | Unexpected config or marker type" >&2
+      return 1
+    fi
+  done
+  if [[ -f "$ZSHRC_BACKUP" && -f "$ZSHRC_CREATED_MARKER" ]]; then
+    echo "互斥的备份标记 | Conflicting state" >&2
+    return 1
+  fi
+  if [[ -f "$ADOPTED_CONFIG" ]] && hasManagedState; then
+    echo "登记与安装标记冲突 | Conflicting ownership" >&2
     return 1
   fi
 }
 
+hasManagedState() {
+  [[ -f "$ZSHRC_BACKUP" || -f "$ZSHRC_CREATED_MARKER" || -f "$OH_MY_ZSH_MARKER" || -f "$INSTALLED_CONFIG" || -f "$INSTALLED_MISSING" ]]
+}
+
+# Publish a complete private copy without ever overwriting an earlier snapshot.
+snapshotConfig() (
+  local dest="$1" tmp
+  umask 077
+  mkdir -p -- "$STATE_DIR" || return 1
+  tmp=$(mktemp "$STATE_DIR/.config.XXXXXXXX") || return 1
+  trap 'rm -f -- "$tmp"' EXIT
+  cat -- "$HOME/.zshrc" > "$tmp" && ln -- "$tmp" "$dest"
+)
+
+rememberInstalledConfig() {
+  checkZshrcPaths || return 1
+  if hasManagedState && [[ ! -e "$INSTALLED_CONFIG" && ! -e "$INSTALLED_MISSING" ]]; then
+    if [[ -f "$HOME/.zshrc" ]]; then
+      snapshotConfig "$INSTALLED_CONFIG" || return 1
+    else
+      (umask 077; set -C; : > "$INSTALLED_MISSING") || return 1
+    fi
+  fi
+}
+
+verifyInstalledConfig() {
+  checkZshrcPaths || return 1
+  if [[ -f "$INSTALLED_MISSING" && -e "$HOME/.zshrc" ]] ||
+     { [[ -f "$INSTALLED_CONFIG" ]] && ! cmp -s "$INSTALLED_CONFIG" "$HOME/.zshrc"; }; then
+    echo "安装后配置已修改。请先备份并核对差异 | Configuration changed after installation" >&2
+    return 1
+  fi
+}
+
+showState() {
+  checkZshrcPaths || return 1
+  local owner=absent config=untracked reference=""
+  if [[ -f "$ADOPTED_CONFIG" ]]; then
+    owner=adopted
+    reference="$ADOPTED_CONFIG"
+  elif hasManagedState; then
+    owner=managed
+    reference="$INSTALLED_CONFIG"
+  elif [[ -d "$HOME/.oh-my-zsh" || -f "$HOME/.zshrc" ]]; then
+    owner=external
+  fi
+  if [[ ! -f "$HOME/.zshrc" ]]; then
+    config=missing
+  elif [[ -f "$INSTALLED_MISSING" ]]; then
+    config=modified
+  elif [[ -f "$reference" ]]; then
+    if cmp -s "$reference" "$HOME/.zshrc"; then config=unchanged; else config=modified; fi
+  fi
+  printf 'ownership=%s\nconfig=%s\n' "$owner" "$config"
+}
+
+adoptExisting() {
+  checkZshrcPaths || return 1
+  if hasManagedState || [[ ! -f "$HOME/.zshrc" || ! -d "$HOME/.oh-my-zsh" ]]; then
+    echo "只可登记完整的外部安装 | Expected an unmanaged installation" >&2
+    return 1
+  fi
+  if [[ -f "$ADOPTED_CONFIG" ]]; then showState; return; fi
+  if [[ "${1:-}" == --dry-run ]]; then
+    echo "将登记现有配置，保留目录所有权 | Would snapshot the existing configuration"
+    return 0
+  fi
+  snapshotConfig "$ADOPTED_CONFIG" || return 1
+  showState
+}
+
 recordZshrcState() {
   checkZshrcPaths || return 1
-  mkdir -p "$STATE_DIR"
+  [[ ! -f "$ADOPTED_CONFIG" ]] || return 1
+  (umask 077; mkdir -p -- "$STATE_DIR") || return 1
   if [ -f "$ZSHRC_BACKUP" ] || [ -f "$ZSHRC_CREATED_MARKER" ]; then
     return
   fi
 
   if [ -f "$HOME/.zshrc" ]; then
-    cp -p "$HOME/.zshrc" "$ZSHRC_BACKUP"
+    cp -p "$HOME/.zshrc" "$ZSHRC_BACKUP" || return 1
   else
     : > "$ZSHRC_CREATED_MARKER"
   fi
@@ -335,11 +429,11 @@ Oh_my_zsh_install(){
   else
     echo "${yellow}正在安装 Oh My Zsh...${end}"
     echo "${yellow}Installing Oh My Zsh...${end}"
-    installZsh
+    installZsh || return 1
     recordZshrcState || return 1
 
     local installer
-    installer=$(mktemp)
+    installer=$(mktemp) || return 1
     if ! curl -fsSL --proto '=https' --tlsv1.2 "$OH_MY_ZSH_INSTALL" -o "$installer"; then
       rm -f -- "$installer"
       echo "${red}✗ Oh My Zsh 安装脚本下载失败${end}"
@@ -351,7 +445,7 @@ Oh_my_zsh_install(){
       return 1
     fi
     rm -f -- "$installer"
-    : > "$OH_MY_ZSH_MARKER"
+    : > "$OH_MY_ZSH_MARKER" || return 1
     echo "${green}✓ Oh My Zsh 安装完成 | installation complete${end}"
   fi
   echo ""
@@ -381,7 +475,7 @@ Install_zsh_plugins(){
   if [ -f "$HOME/.zshrc" ]; then
     if ! grep -q "zsh-autosuggestions" "$HOME/.zshrc"; then
       recordZshrcState || return 1
-      sed -i 's/plugins=(git)/plugins=(git zsh-autosuggestions zsh-syntax-highlighting)/g' "$HOME/.zshrc"
+      sed -i 's/plugins=(git)/plugins=(git zsh-autosuggestions zsh-syntax-highlighting)/g' "$HOME/.zshrc" || return 1
       echo "${green}✓ 已更新 .zshrc 配置 | .zshrc config updated${end}"
     fi
   fi
@@ -402,25 +496,34 @@ uninstallOhMyZsh() {
   fi
 
   # Check before removing the installation or changing any state files.
-  checkZshrcPaths || return 1
+  verifyInstalledConfig || return 1
+  if [[ -f "$ADOPTED_CONFIG" ]]; then
+    echo "保留登记的外部安装及其快照 | Preserving adopted installation and snapshot"
+    return 0
+  fi
   if [ -f "$OH_MY_ZSH_MARKER" ] && [ -d "$HOME/.oh-my-zsh" ]; then
-    rm -rf -- "$HOME/.oh-my-zsh"
+    rm -rf -- "$HOME/.oh-my-zsh" || return 1
     echo "${green}✓ 已删除 .oh-my-zsh 目录${end}"
   elif [ -d "$HOME/.oh-my-zsh" ]; then
     echo "${yellow}跳过 .oh-my-zsh：没有本脚本的安装记录${end}"
   fi
 
   if [ -f "$ZSHRC_BACKUP" ]; then
-    cp -p "$ZSHRC_BACKUP" "$HOME/.zshrc"
+    local restored
+    restored=$(mktemp "$HOME/.zshrc.restore.XXXXXXXX") || return 1
+    if ! cp -p "$ZSHRC_BACKUP" "$restored" || ! mv -f -- "$restored" "$HOME/.zshrc"; then
+      rm -f -- "$restored"
+      return 1
+    fi
     echo "${green}✓ 已恢复安装前的 .zshrc${end}"
   elif [ -f "$ZSHRC_CREATED_MARKER" ] && [ -f "$HOME/.zshrc" ]; then
-    rm -f -- "$HOME/.zshrc"
+    rm -f -- "$HOME/.zshrc" || return 1
     echo "${green}✓ 已删除由本脚本创建的 .zshrc${end}"
   elif [ -f "$HOME/.zshrc" ]; then
     echo "${yellow}保留 .zshrc：没有本脚本的备份或创建记录${end}"
   fi
 
-  rm -f -- "$OH_MY_ZSH_MARKER" "$ZSHRC_BACKUP" "$ZSHRC_CREATED_MARKER"
+  rm -f -- "$OH_MY_ZSH_MARKER" "$ZSHRC_BACKUP" "$ZSHRC_CREATED_MARKER" "$INSTALLED_CONFIG" "$INSTALLED_MISSING" || return 1
   rmdir "$STATE_DIR" 2>/dev/null || true
   echo "${green}✓ Oh My Zsh 卸载完成${end}"
   echo ""
@@ -441,7 +544,7 @@ uninstall() {
   read -r -p "确定要继续吗？(y/N): " confirm
   
   if [[ $confirm =~ ^[Yy]$ ]]; then
-    uninstallOhMyZsh
+    uninstallOhMyZsh || return 1
     
     if [ -d "$LOG_DIR" ]; then
       find "$LOG_DIR" -maxdepth 1 -type f -name 'init_system_log_*.log' -delete
@@ -466,6 +569,9 @@ showHelp() {
   echo "用法 | Usage: ./init_system.sh [选项 | option]"
   echo ""
   echo "选项 | Options:"
+  echo "  --status   查看安装来源和配置变化 | Show ownership and config state"
+  echo "  --adopt [--dry-run]  登记已有安装 | Snapshot an external installation"
+  echo "  --unadopt  取消登记，保留快照 | Archive snapshot and unregister"
   echo "  install    执行安装（自动检测镜像源） | Execute installation (auto-detect mirror)"
   echo "  uninstall  执行卸载 | Execute uninstallation"
   echo "  --manual   手动选择镜像源安装 | Manual select mirror source"
@@ -494,7 +600,38 @@ showHelp() {
 # 主函数 | Main Function
 # ============================================================================
 
+installComponents() {
+  verifyInstalledConfig || return 1
+  if [[ -f "$ADOPTED_CONFIG" ]]; then
+    echo "保留登记的外部安装 | Preserving adopted installation" >&2
+    return 1
+  fi
+  checkNetwork "$1" || return 1
+  installUtils || return 1
+  Oh_my_zsh_install || return 1
+  Install_zsh_plugins || return 1
+  rememberInstalledConfig || return 1
+}
+
 main() {
+  # These operations never need root, network, package detection or a log.
+  case "${1:-}" in
+    --status) [[ $# == 1 ]] || return 2; showState; return ;;
+    --unadopt)
+      [[ $# == 1 ]] || return 2
+      checkZshrcPaths || return 1
+      [[ -f "$ADOPTED_CONFIG" ]] || return 1
+      local archive
+      archive=$(mktemp -d "$STATE_DIR/previous.XXXXXXXX") || return 1
+      mv -- "$ADOPTED_CONFIG" "$archive/adopted.zshrc" || return 1
+      echo "快照已保留 | Snapshot saved in $archive"
+      return 0 ;;
+    --adopt)
+      [[ $# == 1 || ( $# == 2 && "$2" == --dry-run ) ]] || return 2
+      adoptExisting "${2:-}"
+      return ;;
+    help|--help|-h) showHelp; return ;;
+  esac
   setupRuntime
   # 检测系统和包管理器
   detect_linux_distro
@@ -508,10 +645,7 @@ main() {
   case "${1:-}" in
     install)
       echo "${green}开始安装... | Starting installation...${end}"
-      checkNetwork "auto"
-      installUtils
-      Oh_my_zsh_install
-      Install_zsh_plugins
+      installComponents "auto" || return 1
       echo "${green}========================================${end}"
       echo "${green}安装完成！ | Installation complete!${end}"
       echo "${green}========================================${end}"
@@ -519,15 +653,9 @@ main() {
     uninstall)
       uninstall
       ;;
-    help|--help|-h)
-      showHelp
-      ;;
     --manual|-m)
       # 手动选择镜像源
-      checkNetwork "manual"
-      installUtils
-      Oh_my_zsh_install
-      Install_zsh_plugins
+      installComponents "manual" || return 1
       echo "${green}========================================${end}"
       echo "${green}安装完成！ | Installation complete!${end}"
       echo "${green}========================================${end}"
@@ -543,10 +671,7 @@ main() {
       
       case $choice in
         1)
-          checkNetwork "manual"
-          installUtils
-          Oh_my_zsh_install
-          Install_zsh_plugins
+          installComponents "manual" || return 1
           echo "${green}========================================${end}"
           echo "${green}安装完成！ | Installation complete!${end}"
           echo "${green}========================================${end}"

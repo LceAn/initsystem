@@ -9,6 +9,19 @@ Linux initialization script that installs Zsh, Oh My Zsh and a small set of Zsh 
 
 If `~/.zshrc`, its managed backup or the creation marker is a symbolic link, the script stops before writing the configuration or removing the managed installation. Check your dotfile manager before retrying.
 
+## Existing installations and later edits
+
+```bash
+bash init_system.sh --status
+bash init_system.sh --adopt --dry-run
+bash init_system.sh --adopt
+bash init_system.sh --unadopt
+```
+
+These local operations run without root, network or package changes. Adoption records an existing `.oh-my-zsh` and a private (0600) snapshot of `.zshrc`. Repeating it preserves the original snapshot. Uninstall leaves adopted files alone. Unregistering moves the snapshot into `previous.*` in the state directory. Protect this directory as you would protect your shell configuration.
+
+New managed installations also remember the post-install version. If you subsequently edit, remove or create the configuration, uninstall stops before removing the installation. Back up your current work and reconcile it with `installed.zshrc` or the missing-file marker first. Older managed installations without a post-install snapshot retain their previous behavior.
+
 ## Features
 
 - Installs Zsh, Oh My Zsh and five plugins: `zsh-autosuggestions`, `zsh-completions`, `zsh-syntax-highlighting`, `zsh-history-substring-search` and `zsh-you-should-use`.

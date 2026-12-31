@@ -9,6 +9,19 @@
 
 如果 `~/.zshrc`、原始备份或创建标记是符号链接，脚本会在写入配置或卸载前停止，保留现有备份。请先核对配置文件的管理方式。
 
+## 登记已有安装与保护后续手改
+
+```bash
+bash init_system.sh --status
+bash init_system.sh --adopt --dry-run
+bash init_system.sh --adopt
+bash init_system.sh --unadopt
+```
+
+上述操作在本地执行，无需 root、网络或安装软件包。登记已有的 `.oh-my-zsh`，同时为 `.zshrc` 创建权限 0600 的私有快照。重复登记保留首次快照，卸载不会删除登记的外部安装。取消登记将快照移到状态目录下的 `previous.*` 中。请像保护 shell 配置一样保护这个目录。
+
+新安装会额外记录安装后的配置。后续若手工修改、删除或新建配置，卸载会在移除目录前停止。请先备份自己的修改，再对照 `installed.zshrc` 或配置缺失标记处理。没有安装后快照的旧版托管记录沿用原有行为。
+
 ## 功能特性
 
 - 安装 Zsh、Oh My Zsh 以及五个插件：`zsh-autosuggestions`、`zsh-completions`、`zsh-syntax-highlighting`、`zsh-history-substring-search`、`zsh-you-should-use`。
